@@ -197,8 +197,9 @@ const serverConfig: ServerConfig = {
   executeRawEnabled,
   trade: tradeConfig,
   passkey: passkeyConfig,
-  // The deploy screen's defaults (5 USDT per buy, 1 % slippage): keep that schedulable list warm.
-  schedulableWarm: { amountWei: 5n * 10n ** 18n, slippageBps: 100 },
+  // No schedulable warm (operator, 2026-11-28): the 25 s refresh quoted every pool-less
+  // bStock through the data plane around the clock with no visitor. The first open of
+  // the Schedule token list now waits for its own sweep; the 30 s cache is unchanged.
   runtimeAuth: runtimeAuthConfig,
   hireEnabled,
   tradeAgentEnabled,
