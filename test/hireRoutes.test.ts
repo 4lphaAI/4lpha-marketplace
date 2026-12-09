@@ -317,7 +317,7 @@ describe("marketplace hire routes", () => {
     for (const [preset, route, armPlan] of [
       ["lp-v1", "lp/arm", routedLpArmPlan()], ["grid-shift-v1", "lp/grid/arm", shiftArmPlan()],
     ] as const) {
-      const f = await fixture({ lp: { store: { listSequences: async () => [] }, readers: {}, gridEnabled: true } as unknown as NonNullable<Parameters<typeof createHarness>[0]["lp"]> });
+      const f = await fixture({ lp: { store: { listSequences: async () => [] }, readers: {}, gridEnabled: true } as unknown as NonNullable<NonNullable<Parameters<typeof createHarness>[0]>["lp"]> });
       const id = "bnb-park-plan";
       const provision = await signed("provisionAgent", id, { ...params(), sizingPreset: preset, armPlan, capDayWei: "10000" });
       const fresh = await post(f.harness, `/agents/${id}/session`, provision);
@@ -363,7 +363,7 @@ describe("marketplace hire routes", () => {
   });
 
   it("parks direct worker admissions before owner nonce consumption, including legacy LP renewals", async () => {
-    const f = await fixture({ lp: { store: { listSequences: async () => [] }, readers: {}, gridEnabled: true } as unknown as NonNullable<Parameters<typeof createHarness>[0]["lp"]> });
+    const f = await fixture({ lp: { store: { listSequences: async () => [] }, readers: {}, gridEnabled: true } as unknown as NonNullable<NonNullable<Parameters<typeof createHarness>[0]>["lp"]> });
     const parked = await f.park();
     const id = "bnb-park-legacy";
     const expiry = NOW_SEC - 1;
