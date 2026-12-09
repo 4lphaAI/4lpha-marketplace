@@ -589,6 +589,7 @@ export type ServerConfig = {
   readonly keyStore: Address;
   /** Service credential (`EXECUTION_API_TOKEN`). Empty disables the layer. */
   readonly execToken: string;
+  readonly bnbManagedHiresPaused?: boolean;
   /** Operator credential (`EXECUTION_OPERATOR_TOKEN`). Empty disables admin routes. */
   readonly operatorToken: string;
   /** Injectable clock, epoch MILLISECONDS. Defaults to `Date.now`. */
@@ -1137,6 +1138,7 @@ export type ErrorCode =
   | "universe_too_small"
   | "capital_too_small"
   | "trade_not_ready"
+  | "live_hires_paused"
   | "cmc_setup_unavailable"
   | "cmc_capability_unavailable"
   | "capability_preview_incomplete"
@@ -1481,6 +1483,12 @@ export function lpShiftPairGeometry(
 
 export function createServer(deps: ServerDeps): Hono {
   const { config } = deps;
+  const managedHiresPaused = config.chainId === 56 && config.bnbManagedHiresPaused === true;
+  function parkedAgent(agent: AgentRecord): boolean {
+    const preset = agent.pendingGrant?.sizing.sizingPreset ?? agent.pendingRenewal?.sizing.sizingPreset
+      ?? agent.sessionFacts?.hireSizing?.name ?? agent.httpRuntimeProfile;
+    return preset === "lp-v1" || preset === "grid-v1" || preset === "grid-shift-v1" || preset === "lending-v1";
+  }
   const nowMs = config.now ?? Date.now;
   const nowSec = (): number => Math.floor(nowMs() / 1000);
   const startedAt = nowMs();
@@ -2247,6 +2255,10 @@ export function createServer(deps: ServerDeps): Hono {
         && params.value.sizingPreset !== "grid-v1" && params.value.sizingPreset !== "grid-shift-v1")) {
         return { kind: "error", code: "owner_auth_failed" };
       }
+      if (managedHiresPaused && params.value.sizingPreset !== "trade-v1"
+        && await classifyOwnerActionTime(parsed.value, verifyOptions()).catch(() => null) === null) {
+        return { kind: "error", code: "owner_auth_failed" };
+      }
       const agent = await deps.agentStore.getAgentById(id);
       if (agent === null) return { kind: "error", code: "not_found" };
       const actionId = ownerActionIdempotencyKey(parsed.value.signed);
@@ -2462,6 +2474,7 @@ export function createServer(deps: ServerDeps): Hono {
       } catch {
         return fail(c, 400, "invalid_request", "Hire preview parameters are invalid.");
       }
+      if (managedHiresPaused && presetQuery !== "trade-v1") return fail(c, 503, "live_hires_paused");
       const dca = deps.tradeAgent?.dca;
       const dcaPool = dcaToken === undefined ? null : dcaPoolForToken(dcaToken);
       if (tradeMode === "dca") {
@@ -3021,6 +3034,24 @@ export function createServer(deps: ServerDeps): Hono {
           if (error instanceof HireEvidenceError) return fail(c, 503, "evidence_unreadable");
           throw error;
         }
+      }
+
+      // Pending provision replays can still carry usable grant instructions.
+      if (managedHiresPaused) {
+        const verified = await classifyOwnerActionTime(ownerAction, verifyOptions()).catch(() => null);
+        if (verified === null || verified.time === "not-yet-valid") return fail(c, 401, "owner_auth_failed");
+        if (!earlyParams.ok) return fail(c, 400, "invalid_request", earlyParams.message);
+        try { validateHireArmPlan(earlyParams.value); }
+        catch (error) { if (error instanceof BadRequestError) return failBadRequest(c, error); throw error; }
+        const accepted = await deps.journal.get(provisionActionId);
+        if (accepted?.state === "COMMITTED" && accepted.agentId === id && accepted.ownerAddress.toLowerCase() === verified.ownerAddress.toLowerCase()) {
+          const row = await deps.agentStore.getAgent(verified.ownerAddress, id);
+          if (row !== null && row.pendingGrant === null && row.status !== "provisioning" && row.sessionFacts?.provisionActionId?.toLowerCase() === provisionActionId.toLowerCase()) {
+            return c.json({ data: provisioningView(row, nowSec()), meta: { durable: deps.agentStore.durable, replayed: true } });
+          }
+        }
+        if (verified.time !== "fresh") return fail(c, 401, "owner_auth_failed");
+        return fail(c, 503, "live_hires_paused");
       }
 
       const prior = await deps.journal.get(provisionActionId);
@@ -3866,6 +3897,7 @@ export function createServer(deps: ServerDeps): Hono {
       if (auth.kind !== "ok") return auth.response;
       const agent = await deps.agentStore.getAgent(auth.owner.ownerAddress, id);
       if (agent === null) return fail(c, 404, "not_found");
+      if (managedHiresPaused && parkedAgent(agent)) return fail(c, 503, "live_hires_paused");
       const quiescent = await renewalQuiescence(agent);
       const sizingName = agent.sessionFacts?.hireSizing?.name ?? (agent.httpRuntimeProfile === "trade-v1" ? "trade-v1" : agent.httpRuntimeProfile === "lp-v1" ? "lp-v1" : null);
       const eligible = agent.sessionFacts !== null && agent.sessionFacts.expiry <= nowSec()
@@ -3901,6 +3933,7 @@ export function createServer(deps: ServerDeps): Hono {
         if (priorPending.cancelRequestedAtSec !== undefined) {
           return c.json({ error: { code: "renewal_cancelled" }, data: { ...renewalPendingView(priorPending, nowSec()), ...(priorPending.authorityObserved === true ? { onChainRevoke: buildPendingOnChainRevoke(priorPending, config.keyStore) } : {}) } }, 409);
         }
+        if (managedHiresPaused && parkedAgent(initial)) return fail(c, 503, "live_hires_paused");
         return c.json({ data: { ...renewalPendingView(priorPending, nowSec()), renewActionId: actionId }, meta: { replayed: true } });
       }
       if (priorHistory !== undefined) {
@@ -3925,6 +3958,10 @@ export function createServer(deps: ServerDeps): Hono {
           } }, 409);
         }
         return fail(c, 410, "renewal_gone");
+      }
+      if (managedHiresPaused && parkedAgent(initial)) {
+        if (await verifyOwnerAction(envelope.value, verifyOptions()).catch(() => null) === null) return fail(c, 401, "owner_auth_failed");
+        return fail(c, 503, "live_hires_paused");
       }
       if (priorPending !== null && priorPending !== undefined) {
         const remaining = priorPending.expiresAt - nowSec();
@@ -4073,6 +4110,10 @@ export function createServer(deps: ServerDeps): Hono {
       const pending = agent?.pendingRenewal;
       if (agent === null || pending === null || pending === undefined || agent.ownerAddress.toLowerCase() !== envelope.value.signed.owner.toLowerCase()
         || pending.renewActionId.toLowerCase() !== ownerActionIdempotencyKey(envelope.value.signed).toLowerCase()) return fail(c, 409, "conflict");
+      if (managedHiresPaused && parkedAgent(agent)) {
+        if (await classifyOwnerActionTime(envelope.value, verifyOptions()).catch(() => null) === null) return fail(c, 401, "owner_auth_failed");
+        return fail(c, 503, "live_hires_paused");
+      }
       const attemptId = keccak256(stringToBytes(canonicalEncode({ purpose: "renewalGrantAttempt/v1", renewActionId: pending.renewActionId, ...(pending.lastGrantAttemptReset === undefined ? {} : { resetActionId: pending.lastGrantAttemptReset.resetActionId }) })));
       const started = await deps.agentStore.startRenewalGrantAttemptCas({ ownerAddress: agent.ownerAddress, agentId: agent.id, expectedGrantDigest: pending.grantDigest, expectedRenewActionId: ownerActionIdempotencyKey(envelope.value.signed) as Hex, attemptId, startedAtSec: nowSec() });
       if (started.kind === "conflict" || started.kind === "not_found") return fail(c, 409, "conflict");
@@ -4177,6 +4218,7 @@ export function createServer(deps: ServerDeps): Hono {
       if (continuation.agent.status === "armed") {
         return c.json({ data: { ...provisioningView(continuation.agent, nowSec()), mayInvoke: false } });
       }
+      if (managedHiresPaused && parkedAgent(continuation.agent)) return fail(c, 503, "live_hires_paused");
       const grantPreset = pending?.sizing.sizingPreset;
       if (continuation.agent.status !== "provisioning" || pending === null
         || (grantPreset !== "trade-v1" && grantPreset !== "lp-v1" && grantPreset !== "lending-v1")
@@ -6663,7 +6705,18 @@ export function createServer(deps: ServerDeps): Hono {
       owner = await authorizeOwnerAction(envelope.value, {
         ...verifyOptions(),
         nonceStore: deps.nonceStore,
-        beforeNonceConsume: (result) => {
+        beforeNonceConsume: async (result) => {
+          if (managedHiresPaused) {
+            const newManagedWork = expectedAction === "lpArm" || expectedAction === "gridArm"
+              || expectedAction === "lpOpen" || expectedAction === "lpImport" || expectedAction === "lpSettings"
+              || expectedAction === "lendingArm"
+              || (expectedAction === "bindRuntimeProfile" && parseRuntimeProfileBinding(envelope.value.params) === "lp-v1");
+            if (newManagedWork || expectedAction === "unpause") {
+              const agent = await deps.agentStore.getAgent(result.ownerAddress, id);
+              if (agent === null) throw new NotFoundError();
+              if (newManagedWork || parkedAgent(agent)) throw new ManagedHiresPausedError();
+            }
+          }
           // Refusing HERE leaves the nonce unspent, so a rate-limited owner can
           // simply retry the same signed action later.
           if (!ownerLimiter.tryConsume(result.ownerAddress.toLowerCase())) {
@@ -6673,6 +6726,8 @@ export function createServer(deps: ServerDeps): Hono {
         },
       });
     } catch (error) {
+      if (error instanceof ManagedHiresPausedError) return fail(c, 503, "live_hires_paused");
+      if (error instanceof NotFoundError) return fail(c, 404, "not_found");
       if (rateLimited) return fail(c, 429, "rate_limited");
       if (error instanceof OwnerAuthError) return fail(c, 401, "owner_auth_failed");
       throw error;
@@ -8694,6 +8749,7 @@ export function createServer(deps: ServerDeps): Hono {
           meta: { action: "lpArm", agentId: id, replayed: true },
         });
       }
+      if (managedHiresPaused) return fail(c, 503, "live_hires_paused");
       if (!ownerLimiter.tryConsume(agent.ownerAddress.toLowerCase())) return fail(c, 429, "rate_limited");
 
       try {
@@ -9903,6 +9959,7 @@ export function createServer(deps: ServerDeps): Hono {
           meta: { action: "gridArm", agentId: id, replayed: true },
         });
       }
+      if (managedHiresPaused) return fail(c, 503, "live_hires_paused");
       if (!ownerLimiter.tryConsume(agent.ownerAddress.toLowerCase())) return fail(c, 429, "rate_limited");
       try {
       const rails = requireRails();
@@ -14882,6 +14939,7 @@ export function createServer(deps: ServerDeps): Hono {
 /* Free helpers                                                               */
 /* -------------------------------------------------------------------------- */
 
+class ManagedHiresPausedError extends Error {}
 /** Thrown by an owner action whose PARAMS are malformed, after a valid signature. */
 class BadRequestError extends Error {}
 class HireAgentExistsError extends Error {

@@ -130,6 +130,7 @@ function reading(): VenusAccountReading {
 }
 
 type S1Options = {
+  readonly bnbManagedHiresPaused?: boolean;
   readonly borrows?: readonly { readonly vToken: Address; readonly borrowWei: bigint }[];
   readonly liquidityErrorCode?: bigint;
   readonly previewSecret?: string | null;
@@ -274,6 +275,7 @@ async function fixture(options: S1Options = {}) {
     lending,
     config: {
       chainId: 56, network: "mainnet", keyStore: KEYSTORE, hireEnabled: true,
+      bnbManagedHiresPaused: options.bnbManagedHiresPaused === true,
       passkey: { enabled: true, rpId: "4lpha.test", origins: ["https://4lpha.test"], uvRequired: true },
       executeRawEnabled: false,
       accountReadSession: {
@@ -302,6 +304,23 @@ async function post(harness: Harness, id: string, params: unknown) {
 }
 
 /* -------------------------------------------------------------------------- */
+
+describe("parked lending intake", () => {
+  it("declines a valid hire and direct arm with no consumption or relay dispatch", async () => {
+    const f = await fixture({ bnbManagedHiresPaused: true });
+    const id = "bnb-park-lending";
+    const s1 = await signed(id, hireParams());
+    const denied = await call(f.harness, `/agents/${id}/session`, { method: "POST", body: s1 });
+    assert.deepEqual(denied.body.error, { code: "live_hires_paused" });
+    assert.equal(await f.store.getAgentById(id), null);
+    await f.store.createAgent({ id, walletAddress: WALLET, ownerAddress: ownerAccount.address, custodyModel: "self-eoa", status: "armed" });
+    const arm = await signOwnerAction("lendingArm", {}, { agentId: id, chainId: 56, network: "mainnet" });
+    const result = await call(f.harness, `/agents/${id}/lending/arm`, { method: "POST", body: arm });
+    assert.equal(result.status, 503, result.text);
+    assert.equal(await f.harness.nonceStore.consume(ownerAccount.address, arm.signed.nonce as Hex, (NOW_SEC + 120) * 1_000), true);
+    assert.equal(f.harness.provider.executeCalls.length, 0);
+  });
+});
 
 describe("lending-v1 S1 — the happy path and what it persists", () => {
   it("accepts the hire and writes the money-authority data on the PendingGrant", async () => {

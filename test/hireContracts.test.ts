@@ -3,10 +3,17 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { sanitizeMessage } from "../src/core/errors.js";
 import { parseHireParams } from "../src/http/wire.js";
-import { resolveHireEnabled, resolveHireGrantGasHeadroomWei } from "../src/ops/config.js";
+import { resolveBnbManagedHiresPaused, resolveHireEnabled, resolveHireGrantGasHeadroomWei } from "../src/ops/config.js";
 import { LOCAL_ONLY_KINDS, MONEY_KINDS } from "../src/store/journal.js";
 
 describe("hire config and enumerations", () => {
+  it("suspends BNB managed hires only for an explicitly valid true configuration", () => {
+    assert.equal(resolveBnbManagedHiresPaused({}), false);
+    assert.equal(resolveBnbManagedHiresPaused({ BNB_MANAGED_HIRES_PAUSED: "false" }), false);
+    assert.equal(resolveBnbManagedHiresPaused({ BNB_MANAGED_HIRES_PAUSED: "true" }), true);
+    for (const value of ["", "1", "TRUE"]) assert.throws(() => resolveBnbManagedHiresPaused({ BNB_MANAGED_HIRES_PAUSED: value }));
+  });
+
   it("is strict-off, requires passkeys in config, and pins encryption at production boot", () => {
     assert.equal(resolveHireEnabled({}), false);
     assert.equal(resolveHireEnabled({ HIRE_ENABLED: "false" }), false);

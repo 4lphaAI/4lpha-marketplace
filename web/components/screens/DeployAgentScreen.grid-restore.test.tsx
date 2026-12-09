@@ -25,6 +25,32 @@ vi.mock("@/components/deploy/TradeModelSelect", () => ({ TradeModelSelect: () =>
 import { DeployAgentScreen } from "./DeployAgentScreen";
 
 describe("grid deploy: restored hire choices survive the screen's own mount reset", () => {
+  it("keeps the grid demo selectable while its live form and saved-hire restore are parked", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const fetchDemo = vi.fn(async (request: RequestInfo | URL) => {
+      const path = String(request);
+      if (path === "/api/demo/agents") return Response.json({ data: { agents: [] } });
+      if (path === "/api/pools") return Response.json({ data: [] });
+      throw new Error(`Unexpected fetch ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchDemo);
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => { root.render(<DeployAgentScreen kind="grid" go={() => undefined} managedHiresPaused />); });
+      expect(host.textContent).toContain("New live hires are paused.");
+      expect(host.querySelector('[data-testid="grid-deploy-props"]')).toBeNull();
+      const demo = [...host.querySelectorAll("button")].find(button => button.textContent === "Demo");
+      expect(demo).toBeDefined();
+      await act(async () => { demo!.click(); });
+      expect(host.textContent).not.toContain("New live hires are paused.");
+      expect(host.querySelector(".fl-deploy-form")).not.toBeNull();
+      expect(fetchDemo.mock.calls.some(([request]) => String(request) === "/api/demo/agents")).toBe(true);
+    } finally {
+      await act(async () => { root.unmount(); });
+      vi.unstubAllGlobals();
+    }
+  });
   it("shows 50 / 4 / 0.0971 after a mount-time restore, not the defaults", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.stubGlobal("fetch", vi.fn(async (request: RequestInfo | URL) => {

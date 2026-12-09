@@ -164,6 +164,7 @@ export default defineRailway(() => {
     },
     env: {
       ...plane,
+      BNB_MANAGED_HIRES_PAUSED: "true",
       PORT: API_PORT,
       EXECUTION_MASTER_KEY: preserve(),
       EXECUTION_API_TOKEN: preserve(),
@@ -235,7 +236,7 @@ export default defineRailway(() => {
   });
 
   const lp = service("lp-worker", {
-    source,
+    // Parked while BNB LP and Grid intake is closed.
     build: servicesImage,
     deploy: {
       startCommand: "node --import tsx scripts/lp-worker.ts",
@@ -280,7 +281,7 @@ export default defineRailway(() => {
   // daemons are not a supported configuration. If anyone runs
   // `npm run lending-worker` against this Postgres, stop this service first.
   const lending = service("lending-worker", {
-    source,
+    // Parked while BNB Lending intake is closed.
     build: servicesImage,
     deploy: {
       startCommand: "node --import tsx scripts/lending-worker.ts",
@@ -399,7 +400,7 @@ export default defineRailway(() => {
   });
 
   const identity = service("identity-worker", {
-    source,
+    // Keep the service and its minter configuration for resumption.
     build: servicesImage,
     deploy: {
       startCommand:
@@ -435,6 +436,7 @@ export default defineRailway(() => {
     },
     env: {
       EXECUTION_URL: `http://execution-api.railway.internal:${API_PORT}`,
+      BNB_MANAGED_HIRES_PAUSED: "true",
       EXECUTION_API_TOKEN: api.env.EXECUTION_API_TOKEN,
       DATA_PLANE_URL,
       DATA_PLANE_TOKEN: api.env.DATA_PLANE_TOKEN,

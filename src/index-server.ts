@@ -50,6 +50,7 @@ import {
   resolveExecuteRawEnabled,
   resolveGridEnabled,
   resolveHireEnabled,
+  resolveBnbManagedHiresPaused,
   resolveHireGrantGasHeadroomWei,
   resolveLpEnabled,
   resolvePasskeyConfig,
@@ -201,6 +202,7 @@ const serverConfig: ServerConfig = {
   // bStock through the data plane around the clock with no visitor. The first open of
   // the Schedule token list now waits for its own sweep; the 30 s cache is unchanged.
   runtimeAuth: runtimeAuthConfig,
+  bnbManagedHiresPaused: resolveBnbManagedHiresPaused(process.env),
   hireEnabled,
   tradeAgentEnabled,
   ...(accountReadSessionKey === null ? {} : { accountReadSession: {

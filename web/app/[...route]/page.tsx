@@ -1,4 +1,7 @@
 import { KitApp } from "@/components/KitApp";
+import { bnbManagedHiresPaused } from "@/lib/bnb-managed-hires";
+
+export const dynamic = "force-dynamic";
 
 /**
  * Deep links. KitApp routes in React state, so every in-app path (`/account/<id>`,
@@ -7,5 +10,5 @@ import { KitApp } from "@/components/KitApp";
  * more specific than this catch-all and keep precedence.
  */
 export default function Page() {
-  return <KitApp />;
+  return <KitApp managedHiresPaused={bnbManagedHiresPaused()} />;
 }

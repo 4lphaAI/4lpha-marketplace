@@ -748,6 +748,13 @@ function readStrictBool(
   throw new Error(`${name} must be exactly "true" or "false"; got "${raw}".`);
 }
 
+export function resolveBnbManagedHiresPaused(env: TradeEnv): boolean {
+  const raw = env["BNB_MANAGED_HIRES_PAUSED"];
+  if (raw === undefined || raw === "false") return false;
+  if (raw === "true") return true;
+  throw new Error('BNB_MANAGED_HIRES_PAUSED must be exactly "true" or "false".');
+}
+
 /** Marketplace hire is an independently gated custody surface. */
 export function resolveHireEnabled(env: TradeEnv): boolean {
   const enabled = readStrictBool(env, "HIRE_ENABLED", false);

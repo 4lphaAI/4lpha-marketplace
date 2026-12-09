@@ -45,6 +45,13 @@ function html(): string {
 }
 
 describe("lending deploy controls", () => {
+  it("shows the parked notice in all three live forms and keeps Trading available", () => {
+    for (const kind of ["grid", "lp", "health", "trading"]) {
+      const rendered = renderToStaticMarkup(<DeployAgentScreen managedHiresPaused kind={kind} go={() => undefined} />);
+      expect(rendered.includes("New live hires are paused.")).toBe(kind !== "trading");
+      expect(rendered.includes('class="fl-deploy-form"')).toBe(kind === "trading");
+    }
+  });
   for (const kind of ["grid", "trading", "lp", "health"]) {
     it(`${kind} defaults to the actual Live hire flow`, () => {
       const rendered = renderToStaticMarkup(<DeployAgentScreen kind={kind} go={() => undefined} />);

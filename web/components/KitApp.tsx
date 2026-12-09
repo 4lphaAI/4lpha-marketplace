@@ -23,7 +23,7 @@ import { agenticEnabled } from "@/lib/agentic";
 import { SigmaPet } from "@/components/SigmaPet";
 import { dispatchSigmaPetReaction } from "@/lib/sigma-pet";
 
-export function KitApp() {
+export function KitApp({ managedHiresPaused = false }: { managedHiresPaused?: boolean }) {
   const [route, setRoute] = React.useState("/");
   const [hiring, setHiring] = React.useState<Record<string, unknown> | null>(null);
   const [empty, setEmpty] = React.useState(false);
@@ -67,7 +67,7 @@ export function KitApp() {
   else if (route.startsWith("/account/")) screen = <HiredAgentScreen agentId={route.slice("/account/".length)} go={go} />;
   else if (agenticEnabled && route.startsWith("/agentic/")) screen = <AgenticPublicScreen wallet={route.slice("/agentic/".length)} go={go} />;
   else if (route === "/account") screen = <MyAgentsScreen go={go} />;
-  else if (route.startsWith("/deploy/")) screen = <DeployAgentScreen key={route} kind={route.slice(8) === "lending" ? "health" : route.slice(8)} go={go} />;
+  else if (route.startsWith("/deploy/")) screen = <DeployAgentScreen key={route} managedHiresPaused={managedHiresPaused} kind={route.slice(8) === "lending" ? "health" : route.slice(8)} go={go} />;
   else if (route.startsWith("/demo/")) screen = <DemoAgentDetail demoId={route.slice("/demo/".length)} go={go} />;
   else if (route === "/skills") screen = <SkillsScreen go={go} />;
   else if (route === "/list-your-agent") screen = <ListAgentScreen go={go} />;

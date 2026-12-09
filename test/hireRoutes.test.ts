@@ -196,7 +196,7 @@ async function fixture(options: {
       return finalizedSession.mode === "registered";
     },
   };
-  const harness = await createHarness({
+  const buildHarness = (bnbManagedHiresPaused: boolean) => createHarness({
     seedAgent: false,
     agentStore: store,
     journal,
@@ -207,6 +207,7 @@ async function fixture(options: {
       network: "mainnet",
       keyStore: KEYSTORE,
       hireEnabled: true,
+      bnbManagedHiresPaused,
       passkey: { enabled: true, rpId: "4lpha.test", origins: ["https://4lpha.test"], uvRequired: true },
       executeRawEnabled: false,
       accountReadSession: {
@@ -221,7 +222,8 @@ async function fixture(options: {
     },
   });
   return {
-    harness,
+    harness: await buildHarness(false),
+    park: () => buildHarness(true),
     store,
     setForcedSessionKeyPresent(next: boolean) { forceSessionKeyPresent = next; },
     setMode(next: EvidenceMode) { mode = next; },
@@ -290,6 +292,102 @@ async function post(harness: Harness, path: string, envelope: SignedEnvelope) {
 }
 
 describe("marketplace hire routes", () => {
+  it("parks all four live BNB presets ahead of wallet reads or nonce consumption", async () => {
+    const f = await fixture();
+    const parked = await f.park();
+    for (const preset of ["lp-v1", "grid-v1", "grid-shift-v1", "lending-v1"]) {
+      const preview = await call(parked, `/agents/hire/preview?walletAddress=${WALLET}&openNativeBudgetWei=1000&sizingPreset=${preset}`);
+      assert.equal(preview.status, 503);
+      assert.deepEqual(preview.body.error, { code: "live_hires_paused" });
+    }
+    const malformed = await call(parked, `/agents/hire/preview?walletAddress=${WALLET}&sizingPreset=lp-v1`);
+    assert.equal(malformed.status, 400);
+    const trade = await call(parked, `/agents/hire/preview?walletAddress=${WALLET}&capDayWei=5000&entryWei=1000&maxOpenPositions=1&executionModel=degen&sizingPreset=trade-v1`);
+    assert.deepEqual(trade.body, (await call(f.harness, `/agents/hire/preview?walletAddress=${WALLET}&capDayWei=5000&entryWei=1000&maxOpenPositions=1&executionModel=degen&sizingPreset=trade-v1`)).body);
+    const id = "bnb-park-new";
+    const envelope = await signed("provisionAgent", id, params());
+    const result = await post(parked, `/agents/${id}/session`, envelope);
+    assert.equal(result.status, 503);
+    assert.equal(await f.store.getAgentById(id), null);
+    assert.equal(await parked.nonceStore.consume(ownerAccount.address, envelope.signed.nonce as Hex, (NOW_SEC + 120) * 1_000), true);
+    assert.equal(parked.provider.executeCalls.length, 0);
+  });
+
+  it("declines each durable continuation arm before claiming its plan and preserves completed provisioning replay", async () => {
+    for (const [preset, route, armPlan] of [
+      ["lp-v1", "lp/arm", routedLpArmPlan()], ["grid-shift-v1", "lp/grid/arm", shiftArmPlan()],
+    ] as const) {
+      const f = await fixture({ lp: { store: { listSequences: async () => [] }, readers: {}, gridEnabled: true } as unknown as NonNullable<Parameters<typeof createHarness>[0]["lp"]> });
+      const id = "bnb-park-plan";
+      const provision = await signed("provisionAgent", id, { ...params(), sizingPreset: preset, armPlan, capDayWei: "10000" });
+      const fresh = await post(f.harness, `/agents/${id}/session`, provision);
+      assert.equal(fresh.status, 200, fresh.text);
+      f.setMode("exact");
+      const read = await signed("read", id);
+      const activation = await f.harness.app.request(`/agents/${id}/session`, { headers: { "x-exec-token": EXEC_TOKEN, "x-owner-action": toReadHeader(read) } });
+      assert.equal(activation.status, 200);
+      const parked = await f.park();
+      const completed = await post(parked, `/agents/${id}/session`, provision);
+      assert.equal(completed.status, 200, completed.text);
+      const result = await parked.app.request(`/agents/${id}/${route}`, {
+        method: "POST", headers: { "x-exec-token": EXEC_TOKEN, "x-provision-action": toReadHeader(provision), "content-type": "application/json" }, body: "{}",
+      });
+      assert.equal(result.status, 503, await result.text());
+      assert.equal((await f.store.getAgentById(id))?.sessionFacts?.armPlan?.claim, null);
+      assert.equal(parked.provider.executeCalls.length, 0);
+    }
+  });
+
+  it("refuses pending provision replay, repair and grant attempts but keeps owner read and cancel", async () => {
+    for (const failJournalBeginOnce of [false, true]) {
+      const f = await fixture({ failJournalBeginOnce });
+      const id = "bnb-park-pending";
+      const envelope = await signed("provisionAgent", id, { ...params(), sizingPreset: "lp-v1" });
+      await post(f.harness, `/agents/${id}/session`, envelope);
+      const before = (await f.store.getAgentById(id))!;
+      assert.ok(before.pendingGrant);
+      const parked = await f.park();
+      for (const suffix of ["session", "session/grant-attempt"]) {
+        const result = await post(parked, `/agents/${id}/${suffix}`, envelope);
+        assert.equal(result.status, 503);
+        assert.deepEqual(result.body.error, { code: "live_hires_paused" });
+      }
+      const row = (await f.store.getAgentById(id))!;
+      assert.equal(row.rowVersion, before.rowVersion);
+      assert.equal(row.pendingGrant?.grantAttempt, undefined);
+      assert.equal(parked.provider.executeCalls.length, 0);
+      const headers = { "x-exec-token": EXEC_TOKEN, "x-owner-action": toReadHeader(await signed("read", id)) };
+      assert.equal((await parked.app.request(`/agents/${id}/session`, { headers })).status, 200);
+      assert.equal((await post(parked, `/agents/${id}/session/cancel`, await signed("cancelProvisioning", id))).status, 200);
+    }
+  });
+
+  it("parks direct worker admissions before owner nonce consumption, including legacy LP renewals", async () => {
+    const f = await fixture({ lp: { store: { listSequences: async () => [] }, readers: {}, gridEnabled: true } as unknown as NonNullable<Parameters<typeof createHarness>[0]["lp"]> });
+    const parked = await f.park();
+    const id = "bnb-park-legacy";
+    const expiry = NOW_SEC - 1;
+    await f.store.createAgent({ id, ownerAddress: ownerAccount.address, walletAddress: WALLET,
+      custodyModel: "self-eoa", sessionFacts: {
+        spec: { allowedCalls: [{ to: NFPM }], spendCaps: [{ limit: 1_000n, period: "day" }], expiresAt: expiry },
+        permissions: { calls: [], spend: [] }, publicKey: privateKeyToAccount(RENEWAL_OLD_KEY).publicKey, expiry,
+      }, status: "paused", httpRuntimeProfile: "lp-v1" });
+    for (const [path, action, body] of [
+      ["lp/arm", "lpArm", {}], ["lp/grid/arm", "gridArm", {}], ["lp/open", "lpOpen", {}],
+      ["lp/import", "lpImport", {}], ["lp/settings", "lpSettings", {}], ["unpause", "unpause", {}],
+      ["runtime-profile", "bindRuntimeProfile", { profile: "lp-v1" }], ["session/renew", "renewSession", { ttlSec: 3600 }],
+    ] as const) {
+      const envelope = await signOwnerAction(action, body, { agentId: id, chainId: 56, network: "mainnet" });
+      const result = await post(parked, `/agents/${id}/${path}`, envelope);
+      assert.equal(result.status, 503, path + result.text);
+      assert.equal(await parked.nonceStore.consume(ownerAccount.address, envelope.signed.nonce as Hex, (NOW_SEC + 120) * 1_000), true);
+    }
+    const headers = { "x-exec-token": EXEC_TOKEN, "x-owner-action": toReadHeader(await signed("read", id)) };
+    assert.equal((await parked.app.request(`/agents/${id}/session/renew/preview`, { headers })).status, 503);
+    assert.equal(parked.provider.executeCalls.length, 0);
+    assert.equal((await f.store.getAgentById(id))?.pendingRenewal, null);
+  });
+
   it("[F1] refuses an unexpired route renewal and refuses lending with the contract code", async () => {
     const f = await fixture({ lp: { store: { listSequences: async () => [] }, readers: {} } as unknown as NonNullable<Parameters<typeof createHarness>[0]["lp"]> });
     const liveId = "renew-f1-route-live";

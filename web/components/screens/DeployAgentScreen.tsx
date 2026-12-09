@@ -1773,7 +1773,7 @@ function DeployAgentSection({ go }) {
   );
 }
 
-function DeployAgentScreen({ kind, go }) {
+function DeployAgentScreen({ kind, go, managedHiresPaused = false }) {
   const active = KINDS.find((k) => k.id === kind) || KINDS[0];
   const id = active.id;
   const presets = PRESETS[id];
@@ -1881,7 +1881,7 @@ function DeployAgentScreen({ kind, go }) {
   }, [id]);
 
   React.useEffect(() => {
-    if (id !== "grid" || mode !== "Live" || owner.walletAddress === undefined) return;
+    if (managedHiresPaused || id !== "grid" || mode !== "Live" || owner.walletAddress === undefined) return;
     const walletAddress = owner.walletAddress;
     const cached = relayFeeCache.current.get(walletAddress);
     if (cached !== undefined || relayFeeAttempted.current.has(walletAddress)) {
@@ -1905,7 +1905,7 @@ function DeployAgentScreen({ kind, go }) {
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [id, mode, owner.walletAddress]);
+  }, [id, mode, owner.walletAddress, managedHiresPaused]);
 
   const utilizationBps = id === "grid" ? parseUtilization(values.utilizationPct) : null;
   const shiftsPerDay = id === "grid" ? parseRequotes(values.maxRequotesDaily) : null;
@@ -1977,7 +1977,7 @@ function DeployAgentScreen({ kind, go }) {
   }, [id]);
 
   React.useEffect(() => {
-    if (id !== "lp" || preset !== "wide") {
+    if (managedHiresPaused || id !== "lp" || preset !== "wide") {
       setLpRoutingPool(null);
       setLpRoutingError(null);
       return;
@@ -2003,10 +2003,10 @@ function DeployAgentScreen({ kind, go }) {
         }
       });
     return () => { cancelled = true; };
-  }, [id, preset, values.routeBy]);
+  }, [id, preset, values.routeBy, managedHiresPaused]);
 
   React.useEffect(() => {
-    if (id !== "lp" || preset !== "blue") return;
+    if (managedHiresPaused || id !== "lp" || preset !== "blue") return;
     if (livePool === null) {
       setValues((current) => ({
         ...current,
@@ -2088,7 +2088,7 @@ function DeployAgentScreen({ kind, go }) {
         }
       });
     return () => { cancelled = true; };
-  }, [id, livePool, preset]);
+  }, [id, livePool, preset, managedHiresPaused]);
 
   const applyPreset = (p) => {
     setPreset(p.id);
@@ -2319,6 +2319,9 @@ function DeployAgentScreen({ kind, go }) {
         ))}
       </div>
 
+      {managedHiresPaused && mode === "Live" && (id === "grid" || id === "lp" || id === "health") ? (
+        <p role="status">New live hires are paused.</p>
+      ) : (
       <section className="fl-deploy-form" style={{ border: "1px solid var(--border-card)", borderTop: `2px solid ${active.color}`, borderRadius: "var(--radius-md)", background: "var(--surface-card)", padding: 24 }}>
         {active.venues ? (
           <div className="fl-deploy-providers" aria-label="Protocols">
@@ -2556,6 +2559,7 @@ function DeployAgentScreen({ kind, go }) {
         </div>
         )}
       </section>
+      )}
 
       {/* The point of demo mode is WATCHING one work (review finding 8), so the
           running demos live directly under the form that creates them. The
