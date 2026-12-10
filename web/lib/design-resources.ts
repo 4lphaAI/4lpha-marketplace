@@ -20,6 +20,7 @@ export const RESOURCES = {
   modeSmart: "/design/mode-smart.png",
   bnbChain: "/design/protocols/bnb-chain.png",
   baseChain: "/design/protocols/base.svg",
+  solanaChain: "/design/protocols/solana.svg",
   erc8004: "/design/erc8004.png",
   altana: "/design/altana.png",
   zeroG: "/design/0g.svg",

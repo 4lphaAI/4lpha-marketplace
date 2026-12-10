@@ -70,6 +70,12 @@ function KitHeader({ route, go, search, onSearchChange }: {
                   <span>Base</span>
                 </a>
               </li>
+              <li role="option" aria-selected="false" style={{ listStyle: "none" }}>
+                <a href="https://sol.4lpha.tech/" target="_blank" rel="noreferrer" className="fl-netmenu__opt" style={{ textDecoration: "none" }}>
+                  <img src={RESOURCES.solanaChain} alt="" style={{ width: 16, height: 16, flex: "0 0 auto" }} />
+                  <span>Solana</span>
+                </a>
+              </li>
             </ul>
           )}
         </span>
